@@ -1,0 +1,199 @@
+================================================================
+COMANDOS - PRACTICAS MODULO VI
+Angel Manuel Ramirez Laurencio | 2025-2185
+Distro: Kali Linux | VirtualBox
+================================================================
+
+----------------------------------------------------------------
+PRACTICA 1: CIFRADO GPG (1pt)
+----------------------------------------------------------------
+
+sudo apt update
+sudo apt install -y gnupg2
+
+gpg --version
+
+# Crear directorio y archivo de prueba
+mkdir ~/practica_cifrado
+cd ~/practica_cifrado
+echo "Este es el contenido del archivo secreto" > archivo.txt
+cat archivo.txt
+
+# Cifrar el archivo con AES256 (pedira una frase de paso)
+gpg --symmetric --cipher-algo AES256 archivo.txt
+
+# Intentar leer el archivo cifrado (muestra datos binarios/ilegibles)
+cat archivo.txt.gpg
+
+# Confirmar que el original existe aun
+cat archivo.txt
+
+# Eliminar el archivo original
+rm archivo.txt
+cat archivo.txt 2>/dev/null || echo "Archivo eliminado - no se puede leer"
+
+# Descifrar el archivo (pedira la frase de paso)
+gpg --output archivo_descifrado.txt --decrypt archivo.txt.gpg
+
+# Verificar el contenido descifrado
+cat archivo_descifrado.txt
+
+
+----------------------------------------------------------------
+PRACTICA 2: IPTABLES / UFW - FIREWALL (1pt)
+----------------------------------------------------------------
+
+sudo apt update
+sudo apt install -y apache2 vsftpd openssh-server
+
+sudo systemctl start apache2 && sudo systemctl enable apache2
+sudo systemctl start vsftpd  && sudo systemctl enable vsftpd
+sudo systemctl start ssh     && sudo systemctl enable ssh
+
+sudo systemctl status apache2
+sudo systemctl status vsftpd
+sudo systemctl status ssh
+
+# --- Ver reglas actuales de iptables ---
+sudo iptables -L -n -v
+
+# --- BLOQUEAR puertos 80, 21 y 22 con iptables ---
+sudo iptables -A INPUT -p tcp --dport 80 -j DROP
+sudo iptables -A INPUT -p tcp --dport 21 -j DROP
+sudo iptables -A INPUT -p tcp --dport 22 -j DROP
+
+sudo iptables -L -n -v
+# Demostrar que el trafico esta bloqueado
+
+# --- HABILITAR nuevamente los puertos con iptables ---
+sudo iptables -D INPUT -p tcp --dport 80 -j DROP
+sudo iptables -D INPUT -p tcp --dport 21 -j DROP
+sudo iptables -D INPUT -p tcp --dport 22 -j DROP
+
+sudo iptables -L -n -v
+
+# --- UFW: instalar y habilitar ---
+sudo apt install -y ufw
+sudo ufw enable
+
+# Bloquear los puertos con UFW
+sudo ufw deny 80/tcp
+sudo ufw deny 21/tcp
+sudo ufw deny 22/tcp
+
+sudo ufw status verbose
+
+# Eliminar reglas de bloqueo
+sudo ufw delete deny 80/tcp
+sudo ufw delete deny 21/tcp
+sudo ufw delete deny 22/tcp
+
+# Permitir los puertos
+sudo ufw allow 80/tcp
+sudo ufw allow 21/tcp
+sudo ufw allow 22/tcp
+
+sudo ufw status verbose
+
+
+----------------------------------------------------------------
+PRACTICA 3: INSTALACION IDS SNORT (1pt)
+----------------------------------------------------------------
+
+sudo apt update
+sudo apt install -y snort
+# Si pide la red HOME_NET durante la instalacion, ingresar: 10.0.0.0/24
+
+snort --version
+
+# Verificar la interfaz de red
+ip a
+# Anotar la interfaz (eth0 o la que corresponda)
+
+# --- Editar archivo de reglas locales ---
+sudo nano /etc/snort/rules/local.rules
+# Agregar las siguientes reglas (copiar y pegar):
+# alert icmp any any -> $HOME_NET any (msg:"ICMP Ping Detectado"; sid:1000001; rev:1;)
+# alert tcp any any -> $HOME_NET 21 (msg:"Trafico FTP Puerto 21 Detectado"; sid:1000002; rev:1;)
+# alert tcp any any -> $HOME_NET 22 (msg:"Trafico SSH Puerto 22 Detectado"; sid:1000003; rev:1;)
+# alert tcp any any -> $HOME_NET 80 (msg:"Trafico HTTP Puerto 80 Detectado"; sid:1000004; rev:1;)
+
+# Guardar con Ctrl+O, Enter, Ctrl+X
+
+# Asegurarse que snort.conf incluye las reglas locales
+grep "local.rules" /etc/snort/snort.conf
+
+# --- Verificar que la configuracion es valida ---
+sudo snort -T -c /etc/snort/snort.conf
+
+# --- Ejecutar Snort en modo consola (reemplazar eth0 si es necesario) ---
+sudo snort -A console -q -c /etc/snort/snort.conf -i eth0
+
+# --- En otra terminal o desde la maquina host, generar trafico de prueba ---
+# (reemplazar <IP_DE_LA_VM> con la IP de tu Kali)
+# ping <IP_DE_LA_VM>
+# curl http://<IP_DE_LA_VM>
+# ssh kali@<IP_DE_LA_VM>
+# ftp <IP_DE_LA_VM>
+
+# Observar las alertas apareciendo en la terminal de Snort
+
+
+----------------------------------------------------------------
+PRACTICA 4: 2FA CON GOOGLE AUTHENTICATOR - ACCESO SSH (1pt)
+----------------------------------------------------------------
+
+# --- Instalar Google Authenticator PAM ---
+sudo apt update
+sudo apt install -y libpam-google-authenticator
+
+# --- Configurar Google Authenticator para el usuario actual ---
+google-authenticator
+# Responder las preguntas:
+#   Do you want authentication tokens to be time-based? -> y
+#   (Aparece un codigo QR - escanear con la app Google Authenticator en el movil)
+#   (Guardar los codigos de emergencia en un lugar seguro)
+#   Do you want me to update your "~/.google_authenticator" file? -> y
+#   Do you want to disallow multiple uses of the same authentication token? -> y
+#   Do you want to increase the window...? -> n
+#   Do you want to enable rate-limiting? -> y
+
+# --- Configurar PAM para SSH ---
+sudo nano /etc/pam.d/sshd
+# Agregar esta linea AL INICIO del archivo (antes de @include common-auth):
+# auth required pam_google_authenticator.so
+
+# --- Configurar SSH para solicitar 2FA ---
+sudo nano /etc/ssh/sshd_config
+# Verificar o cambiar estas lineas:
+#   ChallengeResponseAuthentication yes
+#   UsePAM yes
+#   AuthenticationMethods keyboard-interactive
+
+# En versiones mas nuevas de OpenSSH puede ser:
+#   KbdInteractiveAuthentication yes
+
+# --- Reiniciar SSH ---
+sudo systemctl restart ssh
+sudo systemctl status ssh
+
+# --- PRUEBA: Conectar via SSH desde la maquina host (Windows) ---
+# En PowerShell de Windows:
+#   ssh kali@<IP_DE_LA_VM>
+#
+# El proceso deberia pedir:
+#   1. Password (contrasena del usuario kali)
+#   2. Verification code (codigo de 6 digitos de la app Google Authenticator)
+#
+# Si ambos son correctos, la sesion se establece.
+
+# --- Verificar el archivo de configuracion de Google Authenticator ---
+cat ~/.google_authenticator
+
+# --- NOTA: Si el acceso SSH falla y quedas bloqueado ---
+# Usar la consola de VirtualBox directamente (no SSH) para corregir:
+# sudo nano /etc/pam.d/sshd  (remover la linea de google authenticator)
+# sudo nano /etc/ssh/sshd_config  (revertir cambios)
+# sudo systemctl restart ssh
+
+================================================================

@@ -1,0 +1,198 @@
+================================================================
+COMANDOS - PRACTICAS MODULO IV
+Angel Manuel Ramirez Laurencio | 2025-2185
+Distro: Kali Linux | VirtualBox
+================================================================
+
+----------------------------------------------------------------
+PRACTICA 1: SERVIDOR HTTP APACHE2 / NGINX (1pt)
+----------------------------------------------------------------
+
+# --- Instalar Apache2 ---
+sudo apt update
+sudo apt install apache2 -y
+sudo systemctl start apache2
+sudo systemctl enable apache2
+sudo systemctl status apache2
+
+# Verificar en navegador: http://localhost o http://<IP_VM>
+curl http://localhost
+
+# --- Crear website estatico "Hola Mundo" en puerto 80 ---
+sudo mkdir -p /var/www/sitio1
+cat | sudo tee /var/www/sitio1/index.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>Hola Mundo</title></head>
+<body><h1>Hola Mundo</h1></body>
+</html>
+EOF
+
+# Crear Virtual Host en puerto 80
+sudo nano /etc/apache2/sites-available/sitio1.conf
+# Pegar el siguiente contenido:
+# <VirtualHost *:80>
+#     ServerAdmin webmaster@localhost
+#     DocumentRoot /var/www/sitio1
+#     ErrorLog ${APACHE_LOG_DIR}/sitio1_error.log
+#     CustomLog ${APACHE_LOG_DIR}/sitio1_access.log combined
+# </VirtualHost>
+
+sudo a2ensite sitio1.conf
+sudo a2dissite 000-default.conf
+sudo apache2ctl configtest
+sudo systemctl reload apache2
+
+# Verificar
+curl http://localhost
+
+# --- Crear website con nombre, matricula y materia en puerto 8080 ---
+sudo mkdir -p /var/www/sitio2
+cat | sudo tee /var/www/sitio2/index.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>Angel Ramirez</title></head>
+<body>
+<h1>Angel Manuel Ramirez Laurencio</h1>
+<p>Matricula: 2025-2185</p>
+<p>Materia: Sistemas Operativos III</p>
+</body>
+</html>
+EOF
+
+# Agregar puerto 8080 a Apache
+grep -q "Listen 8080" /etc/apache2/ports.conf || echo "Listen 8080" | sudo tee -a /etc/apache2/ports.conf
+
+# Crear Virtual Host en puerto 8080
+sudo nano /etc/apache2/sites-available/sitio2.conf
+# Pegar el siguiente contenido:
+# <VirtualHost *:8080>
+#     ServerAdmin webmaster@localhost
+#     DocumentRoot /var/www/sitio2
+#     ErrorLog ${APACHE_LOG_DIR}/sitio2_error.log
+#     CustomLog ${APACHE_LOG_DIR}/sitio2_access.log combined
+# </VirtualHost>
+
+sudo a2ensite sitio2.conf
+sudo apache2ctl configtest
+sudo systemctl restart apache2
+
+# Verificar ambos sitios
+curl http://localhost:80
+curl http://localhost:8080
+
+
+----------------------------------------------------------------
+PRACTICA 2: SERVIDOR DE CORREOS POSTFIX (2pts)
+----------------------------------------------------------------
+
+# --- Instalar Postfix ---
+sudo apt install postfix mailutils -y
+# En el asistente de instalacion:
+#   Tipo de configuracion: Internet Site
+#   System mail name: localhost
+
+sudo systemctl start postfix
+sudo systemctl enable postfix
+sudo systemctl status postfix
+
+# --- Configurar relay con Gmail para envio externo ---
+# REQUISITO: Cuenta Gmail con verificacion en 2 pasos activada.
+# Generar "Contrasena de aplicacion" en:
+#   myaccount.google.com -> Seguridad -> Contrasenas de aplicaciones
+
+# Instalar modulo SASL para autenticacion
+sudo apt install libsasl2-modules -y
+
+# Configurar Postfix para usar Gmail como relay
+sudo nano /etc/postfix/main.cf
+# Agregar o modificar al final del archivo:
+# relayhost = [smtp.gmail.com]:587
+# smtp_use_tls = yes
+# smtp_sasl_auth_enable = yes
+# smtp_sasl_password_maps = hash:/etc/postfix/sasl_passwd
+# smtp_sasl_security_options = noanonymous
+# smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
+# smtp_tls_security_level = encrypt
+
+# Crear archivo con credenciales de Gmail
+sudo nano /etc/postfix/sasl_passwd
+# Contenido (reemplazar con tu correo y contrasena de aplicacion):
+# [smtp.gmail.com]:587 TU_CORREO@gmail.com:CONTRASENA_DE_APLICACION
+
+# Procesar el archivo de contrasenas
+sudo postmap /etc/postfix/sasl_passwd
+sudo chmod 600 /etc/postfix/sasl_passwd /etc/postfix/sasl_passwd.db
+
+# Reiniciar Postfix
+sudo systemctl restart postfix
+
+# --- Enviar correo de prueba al profesor ---
+echo "Nombre: Angel Manuel Ramirez Laurencio | Matricula: 2025-2185" | \
+  mail -s "MambruSeFueALaGuerra" os3conadrian@gmail.com
+
+# --- Ver logs para confirmar envio ---
+sudo tail -f /var/log/mail.log
+# Buscar linea con "status=sent" para confirmar exito
+
+
+----------------------------------------------------------------
+PRACTICA 3: SERVIDOR DE IMPRESION CUPS (1pt)
+----------------------------------------------------------------
+
+# --- Instalar CUPS y el driver de impresora PDF virtual ---
+sudo apt install cups cups-pdf -y
+sudo systemctl start cups
+sudo systemctl enable cups
+sudo systemctl status cups
+
+# --- Permitir acceso desde la red a la interfaz web ---
+sudo nano /etc/cups/cupsd.conf
+# Realizar los siguientes cambios:
+#
+# 1. Cambiar:
+#       Listen localhost:631
+#    Por:
+#       Port 631
+#
+# 2. En la seccion <Location />:
+#    Agregar:  Allow All
+#
+# 3. En la seccion <Location /admin>:
+#    Agregar:  Allow All
+#    Cambiar:  Require user @SYSTEM  ->  # Require user @SYSTEM
+
+sudo systemctl restart cups
+
+# --- Verificar impresora PDF virtual ---
+lpstat -a
+lpstat -p -d
+# Debe aparecer "PDF" en la lista
+
+# Si la impresora PDF no aparece automaticamente, agregarla manualmente:
+sudo lpadmin -p PDF -v cups-pdf:/ -m CUPS-PDF.ppd -E
+sudo cupsenable PDF
+sudo cupsaccept PDF
+
+# Verificar de nuevo
+lpstat -a
+
+# --- Acceder a la interfaz web de CUPS ---
+# En el navegador de la VM: https://localhost:631
+# Credenciales: usuario kali / tu contrasena
+
+# --- Configurar la impresora en Windows (PC cliente) ---
+# 1. Panel de Control -> Dispositivos e Impresoras -> Agregar impresora
+# 2. Elegir "La impresora no esta en la lista"
+# 3. Seleccionar "Agregar una impresora usando TCP/IP u otro nombre de host"
+# 4. Tipo de dispositivo: IPP
+# 5. Nombre de host o IP: http://<IP_DE_LA_VM>:631/printers/PDF
+# 6. Seguir el asistente para instalar el driver
+
+# --- Prueba de impresion desde Windows ---
+# Abrir un documento Word, ir a Imprimir, seleccionar la impresora PDF del servidor
+# El archivo PDF resultante se guarda en el servidor en:
+ls ~/PDF/ 2>/dev/null || ls /var/spool/cups-pdf/kali/ 2>/dev/null || \
+  ls /var/spool/cups-pdf/ANONYMOUS/ 2>/dev/null
+
+================================================================

@@ -1,0 +1,231 @@
+================================================================
+COMANDOS - PRACTICAS MODULO VII
+Angel Manuel Ramirez Laurencio | 2025-2185
+Distro: Kali Linux | VirtualBox
+================================================================
+
+# Se necesitan 3 maquinas virtuales:
+#   VM Server (Kali Linux): 10.0.0.215
+#   VM Linux Cliente:       10.0.0.174
+#   VM Windows 10
+
+# NOTA: Crear snapshot de la VM antes de iniciar estas practicas.
+
+================================================================
+PRACTICA 1: COMPARTIR ARCHIVOS CON NFS (1pt)
+================================================================
+
+# ====================
+# --- EN EL SERVIDOR (10.0.0.215) ---
+# ====================
+
+sudo apt update
+sudo apt install nfs-kernel-server -y
+
+sudo systemctl start nfs-kernel-server
+sudo systemctl enable nfs-kernel-server
+sudo systemctl status nfs-kernel-server
+
+# Crear directorio compartido y los 100 archivos
+sudo mkdir -p /OS3
+for i in $(seq 1 100); do sudo touch /OS3/Adrian${i}.txt; done
+ls /OS3 | wc -l
+
+# Asignar permisos de carpeta y usuario
+sudo chown -R nobody:nogroup /OS3
+sudo chmod 777 /OS3
+
+# Configurar el directorio exportado
+echo "/OS3    10.0.0.0/24(rw,sync,no_subtree_check,no_root_squash)" | sudo tee -a /etc/exports
+
+cat /etc/exports
+
+# Aplicar la configuracion de exports
+sudo exportfs -a
+sudo systemctl restart nfs-kernel-server
+sudo exportfs -v
+
+# Abrir el puerto NFS en el firewall
+sudo ufw allow from 10.0.0.0/24 to any port nfs
+sudo ufw allow 2049
+sudo ufw reload
+
+# Verificar que NFS esta escuchando
+sudo ss -tlnp | grep 2049
+
+# ====================
+# --- EN EL CLIENTE LINUX (10.0.0.174) ---
+# ====================
+
+sudo apt update
+sudo apt install nfs-common -y
+
+# Crear punto de montaje y montar el directorio compartido
+sudo mkdir -p /mnt/OS3
+sudo mount 10.0.0.215:/OS3 /mnt/OS3
+
+# Verificar que los archivos son visibles
+ls /mnt/OS3 | wc -l
+
+# Hacer el montaje permanente (sobrevive reinicios)
+echo "10.0.0.215:/OS3    /mnt/OS3    nfs    defaults    0    0" | sudo tee -a /etc/fstab
+
+cat /etc/fstab
+
+# Reiniciar y comprobar montaje automatico
+sudo reboot
+# (Despues del reinicio)
+ls /mnt/OS3 | wc -l
+
+================================================================
+PRACTICA 2: FILESERVER CON SAMBA (1pt)
+================================================================
+
+# ====================
+# --- EN EL SERVIDOR (10.0.0.215) ---
+# ====================
+
+sudo apt update
+sudo apt install samba -y
+
+sudo systemctl start smbd
+sudo systemctl enable smbd
+sudo systemctl status smbd
+
+# Crear grupo, usuario y carpeta compartida
+sudo groupadd sambagroup
+sudo useradd -m -g sambagroup sambausr
+sudo mkdir -p /samba/compartida
+sudo chown -R root:sambagroup /samba/compartida
+sudo chmod 777 /samba/compartida
+
+# Crear contrasena Samba para el usuario
+sudo smbpasswd -a sambausr
+# Ingresar contrasena: 20252185
+sudo smbpasswd -e sambausr
+
+# Crear 100 archivos en la carpeta compartida
+for i in $(seq 1 100); do sudo touch /samba/compartida/adrian${i}; done
+ls /samba/compartida | wc -l
+sudo chmod -R 777 /samba/compartida
+
+# Editar la configuracion de Samba
+sudo nano /etc/samba/smb.conf
+# Agregar al final del archivo:
+#
+# [compartida]
+#    path = /samba/compartida
+#    valid users = sambausr
+#    read only = no
+#    browsable = yes
+#    create mask = 0770
+#    directory mask = 0770
+
+# Verificar que la configuracion es correcta
+testparm
+
+# Reiniciar Samba
+sudo systemctl restart smbd
+
+# Abrir Samba en el firewall
+sudo ufw allow samba
+sudo ufw reload
+
+# ====================
+# --- EN WINDOWS ---
+# ====================
+# 1. Abrir el Explorador de archivos
+# 2. Clic derecho en "Este equipo" -> Conectar a unidad de red
+# 3. Ruta: \\10.0.0.215\compartida
+# 4. Marcar "Conectar con credenciales diferentes"
+# 5. Usuario: sambausr | Contrasena: 20252185
+# 6. Abrir el archivo "adrian99" desde Windows
+# 7. Agregar al contenido: el zumzum de la carabela
+# 8. Guardar con Ctrl+S
+
+# ====================
+# --- DE VUELTA EN EL SERVIDOR ---
+# ====================
+
+# Verificar que la modificacion fue guardada correctamente
+cat /samba/compartida/adrian99
+
+================================================================
+PRACTICA 3: CONTROLADOR DE DOMINIO CON SAMBA4 (2pts)
+================================================================
+
+# ====================
+# --- EN EL SERVIDOR (10.0.0.215) ---
+# ====================
+
+sudo apt update
+sudo apt install samba krb5-config krb5-user winbind -y
+# DURANTE LA INSTALACION:
+# "Default Kerberos version 5 realm": escribir SO3.INET  (en mayusculas)
+
+# Crear el usuario del dominio en el sistema
+sudo useradd -m lanegracubana
+sudo passwd lanegracubana
+# Contrasena: 20252185
+
+# Detener y deshabilitar servicios previos de Samba
+sudo systemctl stop samba-ad-dc smbd nmbd winbind 2>/dev/null
+sudo systemctl disable samba-ad-dc smbd nmbd winbind 2>/dev/null
+
+# Respaldar la configuracion anterior
+sudo mv /etc/samba/smb.conf /etc/samba/smb.conf.bak
+
+# Provisionar el dominio (proceso interactivo)
+sudo samba-tool domain provision --use-rfc2307 --interactive
+# Responder:
+#   Realm:               SO3.INET
+#   Domain:              SO3
+#   Server Role:         dc
+#   DNS backend:         SAMBA_INTERNAL
+#   DNS forwarder IP:    8.8.8.8
+#   Administrator password: 20252185 (minimo 8 caracteres, mayuscula y numero)
+
+# Copiar la configuracion de Kerberos
+sudo cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
+
+# Habilitar e iniciar el servicio del controlador de dominio
+sudo systemctl unmask samba-ad-dc
+sudo systemctl enable samba-ad-dc
+sudo systemctl start samba-ad-dc
+
+sudo systemctl status samba-ad-dc
+
+# Agregar el usuario al directorio activo de Samba
+sudo samba-tool user create lanegracubana 20252185
+
+# Verificar usuarios del dominio
+sudo samba-tool user list
+
+# Ver nivel del dominio
+sudo samba-tool domain level show
+
+# Verificar que el DNS interno funciona
+host -t A SO3.inet 127.0.0.1
+
+# ====================
+# --- EN WINDOWS ---
+# ====================
+# PASO 1: Cambiar el DNS de Windows al servidor Samba
+#   Panel de Control -> Centro de redes -> Adaptador
+#   -> Propiedades -> Protocolo de Internet version 4 (TCP/IPv4)
+#   DNS Preferido: 10.0.0.215
+
+# PASO 2: Unir Windows al dominio
+#   Clic derecho en "Este equipo" -> Propiedades
+#   -> Cambiar configuracion -> Cambiar
+#   Seleccionar: Dominio
+#   Escribir: SO3.inet
+#   Usuario: Administrator | Contrasena: 20252185
+#   Aceptar y reiniciar Windows cuando lo solicite
+
+# PASO 3: Iniciar sesion con el usuario del dominio
+#   En la pantalla de inicio de Windows, seleccionar "Otro usuario"
+#   Usuario: SO3\lanegracubana
+#   Contrasena: 20252185
+
+================================================================

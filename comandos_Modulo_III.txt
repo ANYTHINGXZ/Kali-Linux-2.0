@@ -1,0 +1,148 @@
+================================================================
+COMANDOS - PRACTICAS MODULO III
+Angel Manuel Ramirez Laurencio | 2025-2185
+Distro: Kali Linux | VirtualBox
+================================================================
+
+----------------------------------------------------------------
+PRACTICA 1: CONFIGURACION GRUB Y RECUPERACION DE CONTRASENA
+----------------------------------------------------------------
+
+# --- Configurar tiempo de espera de GRUB a 20 segundos ---
+sudo nano /etc/default/grub
+# Buscar y modificar la linea:
+#   GRUB_TIMEOUT=5
+# Cambiarla a:
+#   GRUB_TIMEOUT=20
+# Tambien asegurarse que esta linea este comentada o eliminada:
+#   GRUB_TIMEOUT_STYLE=hidden  ->  GRUB_TIMEOUT_STYLE=menu
+
+# Aplicar los cambios
+sudo update-grub
+
+# Verificar el cambio
+grep GRUB_TIMEOUT /etc/default/grub
+
+# Reiniciar para demostrar el menu de 20 segundos
+sudo reboot
+
+
+# --- RECUPERACION DE CONTRASENA ROOT (metodo recovery) ---
+# 1. Reiniciar la VM en VirtualBox
+# 2. Cuando aparezca el menu GRUB, presionar 'e' para editar la entrada
+# 3. Buscar la linea que contiene:
+#       linux /vmlinuz-... root=... ro quiet splash
+# 4. Cambiar "ro quiet splash" por:
+#       rw init=/bin/bash
+#    (o agregar al final: rw single)
+# 5. Presionar Ctrl+X o F10 para arrancar con esos parametros
+# 6. En el shell que aparece, cambiar la contrasena:
+passwd root
+#    (escribir la nueva contrasena dos veces)
+# 7. Sincronizar cambios y reiniciar:
+sync
+exec /sbin/init
+# O si lo anterior falla:
+# reboot -f
+
+
+----------------------------------------------------------------
+PRACTICA 2: SCRIPTS DE BACKUP
+----------------------------------------------------------------
+
+# --- Script 1: Backup con TAR usando fecha y hora en el nombre ---
+cat > ~/backup.sh << 'EOF'
+#!/bin/bash
+USUARIO=$(whoami)
+FECHA=$(date +%d-%m-%Y:%H:%M)
+DESTINO="/root/backup_${FECHA}.tar.gz"
+tar -czf "$DESTINO" /home/${USUARIO}/ 2>/dev/null
+echo "Backup creado: $DESTINO"
+ls -lh /root/backup_*.tar.gz
+EOF
+
+chmod +x ~/backup.sh
+~/backup.sh
+
+# Verificar que el backup se creo
+ls -lh /root/backup_*.tar.gz
+
+
+# --- Script 2: Guardar resultado de ifconfig con nombre personalizado ---
+# Instalar net-tools si no esta disponible
+sudo apt install net-tools -y
+
+cat > ~/captura_red.sh << 'EOF'
+#!/bin/bash
+echo -n "Ingrese el nombre del archivo (sin extension): "
+read NOMBRE_ARCHIVO
+DESTINO="$HOME/Desktop/${NOMBRE_ARCHIVO}.txt"
+ifconfig > "$DESTINO"
+echo "Archivo creado en: $DESTINO"
+cat "$DESTINO"
+EOF
+
+chmod +x ~/captura_red.sh
+~/captura_red.sh
+
+
+----------------------------------------------------------------
+PRACTICA 3: CONFIGURACION SSH CON LLAVES
+----------------------------------------------------------------
+
+# --- Paso 1: Configurar VM en modo Bridge ---
+# En VirtualBox (con VM apagada o desde Dispositivos > Red):
+# Configuracion -> Red -> Adaptador 1 -> Conectado a: Adaptador puente
+# Elegir la tarjeta de red fisica de tu PC
+
+# --- Paso 2: Verificar IP de la VM ---
+ip a
+# Anotar la IP para usarla en la conexion SSH desde Windows
+
+# --- Paso 3: Instalar y habilitar el servidor SSH ---
+sudo apt install openssh-server -y
+sudo systemctl start ssh
+sudo systemctl enable ssh
+sudo systemctl status ssh
+
+# Verificar que el puerto 22 esta escuchando
+sudo ss -tlnp | grep :22
+
+# --- Paso 4: Probar conexion SSH desde Windows (primera vez con contrasena) ---
+# En PowerShell o CMD de Windows:
+#   ssh kali@<IP_DE_LA_VM>
+# Ejemplo: ssh kali@10.0.0.215
+# Aceptar el fingerprint (yes) y escribir la contrasena
+
+# --- Paso 5: Generar par de llaves en Windows ---
+# En PowerShell de Windows:
+#   ssh-keygen -t rsa -b 2048
+#   (Enter para ruta predeterminada, Enter dos veces para passphrase en blanco)
+# Las llaves se guardan en:
+#   C:\Users\TuUsuario\.ssh\id_rsa       (llave privada)
+#   C:\Users\TuUsuario\.ssh\id_rsa.pub   (llave publica)
+
+# --- Paso 6: Copiar llave publica al servidor Linux ---
+# En PowerShell de Windows (metodo 1 - recomendado):
+#   type $env:USERPROFILE\.ssh\id_rsa.pub | ssh kali@<IP_DE_LA_VM> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+
+# En el servidor Linux, verificar que el archivo fue copiado:
+cat ~/.ssh/authorized_keys
+ls -la ~/.ssh/
+
+# --- Paso 7: Configurar SSH para aceptar autenticacion por llaves ---
+sudo nano /etc/ssh/sshd_config
+# Verificar que estas lineas existan y NO esten comentadas:
+#   PubkeyAuthentication yes
+#   AuthorizedKeysFile .ssh/authorized_keys
+# Opcional: deshabilitar autenticacion por contrasena (solo si las llaves funcionan):
+#   PasswordAuthentication no
+
+sudo systemctl restart ssh
+
+# --- Paso 8: Probar conexion sin contrasena desde Windows ---
+# En PowerShell:
+#   ssh kali@<IP_DE_LA_VM>
+# Debe conectar directamente SIN pedir contrasena
+
+================================================================

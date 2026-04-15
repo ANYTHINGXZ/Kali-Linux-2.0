@@ -1,0 +1,323 @@
+================================================================
+COMANDOS - PRACTICAS MODULO IX
+Angel Manuel Ramirez Laurencio | 2025-2185
+Distro: Kali Linux | VirtualBox
+================================================================
+
+# Se necesitan 3 maquinas:
+#   VM Server Ansible Controller (Kali Linux - tu VM): 10.0.0.215
+#   VM Cliente Linux (ansible1 - Ubuntu/Kali en Digital Ocean): Ansible Client01
+#   VM Windows 7 o 10 (ansible2): Ansible Client02
+
+================================================================
+PRACTICA 1: INSTALACION DE WEBMIN (1pt)
+================================================================
+
+# --- Instalar dependencias ---
+sudo apt update
+sudo apt install -y wget curl gnupg2 apt-transport-https
+
+# --- Agregar repositorio de Webmin ---
+wget -q http://www.webmin.com/jcameron-key.asc -O- | sudo apt-key add -
+
+echo "deb https://download.webmin.com/download/repository sarge contrib" | \
+  sudo tee /etc/apt/sources.list.d/webmin.list
+
+sudo apt update
+sudo apt install -y webmin
+
+# Si el repositorio no funciona, instalar desde el .deb directamente:
+# wget https://prdownloads.sourceforge.net/webadmin/webmin_2.105_all.deb
+# sudo apt install -f ./webmin_2.105_all.deb -y
+
+# Iniciar y habilitar Webmin
+sudo systemctl start webmin
+sudo systemctl enable webmin
+sudo systemctl status webmin
+
+# Verificar el puerto
+sudo ss -tlnp | grep 10000
+
+# Acceder en el navegador: https://localhost:10000
+# (Aceptar advertencia de certificado)
+# Usuario: root | Contrasena: tu contrasena de root
+# O usuario: kali | Contrasena: tu contrasena de kali
+
+# --- Demostrar las funciones de Webmin ---
+# Administracion de usuarios:
+#   System -> Users and Groups -> Create User / Delete User
+#
+# Gestion de servicios:
+#   System -> Bootup and Shutdown -> SSH -> Start / Stop / Restart
+#
+# Configuracion de red (IP estatica):
+#   Networking -> Network Interfaces -> Editar interfaz
+#
+# Administracion de software:
+#   Software Package Management -> Instalar / Eliminar paquetes
+#
+# Gestion de archivos y directorios:
+#   Others -> File Manager -> Explorar, editar, eliminar archivos
+#
+# Monitorizacion del sistema:
+#   System -> System and Server Status -> CPU, Memoria, Disco
+
+================================================================
+PRACTICA 2: DESPLIEGUE DE VM CON TERRAFORM EN DIGITAL OCEAN (1pt)
+================================================================
+
+# --- Instalar Terraform en el VM Server ---
+# Opcion 1: desde el sitio oficial (recomendado)
+wget -O- https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | \
+  sudo tee /etc/apt/sources.list.d/hashicorp.list
+sudo apt update && sudo apt install terraform -y
+
+# Opcion 2: descargar binario directamente
+# wget https://releases.hashicorp.com/terraform/1.7.5/terraform_1.7.5_linux_amd64.zip
+# sudo apt install unzip -y
+# unzip terraform_1.7.5_linux_amd64.zip
+# sudo mv terraform /usr/local/bin/
+# terraform version
+
+terraform version
+
+# --- Generar par de llaves SSH para acceder a la VM de Digital Ocean ---
+ssh-keygen -t rsa -b 2048 -f ~/.ssh/id_rsa_do -N ""
+cat ~/.ssh/id_rsa_do.pub
+# IMPORTANTE: Copiar el contenido de esta llave publica para usarla en Digital Ocean
+
+# --- Crear la llave SSH en Digital Ocean ---
+# 1. Ingresar a cloud.digitalocean.com
+# 2. Settings -> Security -> SSH Keys -> Add SSH Key
+# 3. Pegar el contenido de ~/.ssh/id_rsa_do.pub
+# 4. Anotar el FINGERPRINT de la llave (lo usaras en el .tf)
+
+# --- Obtener el API Token de Digital Ocean ---
+# 1. En Digital Ocean: API -> Personal Access Tokens -> Generate New Token
+# 2. Copiar el token (solo se muestra una vez)
+
+# --- Crear directorio de trabajo para Terraform ---
+mkdir -p ~/terraform-do
+cd ~/terraform-do
+
+# --- Crear el archivo de configuracion Terraform ---
+cat > ~/terraform-do/main.tf << 'EOF'
+terraform {
+  required_providers {
+    digitalocean = {
+      source  = "digitalocean/digitalocean"
+      version = "~> 2.0"
+    }
+  }
+}
+
+variable "do_token" {}
+
+provider "digitalocean" {
+  token = var.do_token
+}
+
+data "digitalocean_ssh_key" "mi_llave" {
+  name = "mi-llave-ansible"
+}
+
+resource "digitalocean_droplet" "OS3vm" {
+  image  = "ubuntu-22-04-x64"
+  name   = "OS3vm"
+  region = "nyc1"
+  size   = "s-1vcpu-1gb"
+  ssh_keys = [data.digitalocean_ssh_key.mi_llave.id]
+}
+
+output "ip_vm" {
+  value = digitalocean_droplet.OS3vm.ipv4_address
+}
+EOF
+
+# NOTA: En Digital Ocean -> Settings -> SSH Keys,
+# el "name" del recurso data.digitalocean_ssh_key.mi_llave debe coincidir
+# con el nombre que le pusiste a la llave en el portal web.
+
+# --- Inicializar Terraform ---
+cd ~/terraform-do
+terraform init
+
+# --- Planificar el despliegue ---
+terraform plan -var="do_token=TU_TOKEN_AQUI"
+
+# --- Aplicar (crear la VM) ---
+terraform apply -var="do_token=TU_TOKEN_AQUI"
+# Escribir "yes" cuando pida confirmacion
+
+# Anotar la IP publica de la VM creada
+
+# --- Validar la creacion ---
+# En el navegador: cloud.digitalocean.com -> Droplets -> OS3vm
+# Verificar via SSH:
+ssh -i ~/.ssh/id_rsa_do root@<IP_DE_LA_VM_DIGITAL_OCEAN>
+
+# --- Eliminar la VM cuando termine (para no gastar creditos) ---
+terraform destroy -var="do_token=TU_TOKEN_AQUI"
+
+================================================================
+PRACTICA 3: INSTALACION DE ANSIBLE (1pt)
+================================================================
+
+# ====================
+# --- EN EL VM SERVER (Ansible Controller - 10.0.0.215) ---
+# ====================
+
+sudo apt update
+sudo apt install -y ansible
+
+ansible --version
+
+# --- Configurar el cliente Linux (ansible1 - VM de Digital Ocean) ---
+# Asegurarse de tener acceso SSH sin contrasena al cliente Linux
+ssh-keygen -t rsa -b 2048 -f ~/.ssh/id_rsa_ansible -N ""
+ssh-copy-id -i ~/.ssh/id_rsa_ansible.pub ansible@<IP_ANSIBLE1>
+
+# ====================
+# --- EN ANSIBLE1 (VM Linux - Digital Ocean o VM local) ---
+# ====================
+
+# Crear usuario ansible con sudo
+sudo useradd -m -s /bin/bash ansible
+sudo usermod -aG sudo ansible
+sudo passwd ansible
+# Contrasena: 20252185
+
+# Configurar sudo sin contrasena para ansible
+echo "ansible ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/ansible
+
+# ====================
+# --- EN ANSIBLE2 (Windows 7/10) ---
+# ====================
+# Abrir PowerShell como Administrador:
+#
+# Configurar WinRM para que Ansible pueda conectarse:
+# Enable-PSRemoting -Force
+# Set-Item WSMan:\localhost\Service\Auth\Basic -Value $true
+# Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $true
+#
+# Crear usuario ansible:
+# net user ansible 20252185 /add
+# net localgroup Administrators ansible /add
+
+# ====================
+# --- DE VUELTA EN EL ANSIBLE CONTROLLER ---
+# ====================
+
+# Crear el archivo de inventario de Ansible
+sudo nano /etc/ansible/hosts
+# Contenido:
+# [linux]
+# <IP_ANSIBLE1>  ansible_user=ansible  ansible_ssh_private_key_file=~/.ssh/id_rsa_ansible
+#
+# [win]
+# <IP_ANSIBLE2>  ansible_user=ansible  ansible_password=20252185
+# ansible_connection=winrm  ansible_winrm_transport=basic  ansible_port=5985
+# ansible_winrm_server_cert_validation=ignore
+
+cat /etc/ansible/hosts
+
+# --- Probar la conexion con el modulo ping ---
+# Para Linux:
+ansible linux -m ping
+
+# Para Windows:
+ansible win -m win_ping
+
+# Para todos:
+ansible all -m ping
+
+================================================================
+PRACTICA 4: COMANDOS AD-HOC (1pt)
+================================================================
+
+# --- Usando win_copy: copiar archivo de Windows (ansible2) ---
+# El archivo debe existir en el escritorio de ansible2
+# Copiar al directorio Documentos
+
+ansible win -m win_copy -a "src='C:\\Users\\ansible\\Desktop\\archivo.txt' dest='C:\\Users\\ansible\\Documents\\archivo.txt'"
+
+# --- Usando reboot: reiniciar la VM Linux (ansible1) ---
+ansible linux -m reboot
+
+# Verificar que ansible1 volvio online
+ansible linux -m ping
+
+================================================================
+PRACTICA 5: PLAYBOOKS (1pt)
+================================================================
+
+# --- Playbook 1: Instalar Notepad++ en Windows (ansible2) ---
+cat > ~/instalar_notepadpp.yml << 'EOF'
+---
+- name: Instalar Notepad++ en Windows
+  hosts: win
+  tasks:
+    - name: Instalar Notepad++ via Chocolatey
+      win_chocolatey:
+        name: notepadplusplus
+        state: present
+EOF
+
+# NOTA: Chocolatey debe estar instalado en Windows o usar win_package:
+cat > ~/instalar_notepadpp_v2.yml << 'EOF'
+---
+- name: Instalar Notepad++ en Windows
+  hosts: win
+  tasks:
+    - name: Descargar instalador de Notepad++
+      win_get_url:
+        url: https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.6.2/npp.8.6.2.Installer.x64.exe
+        dest: C:\Users\ansible\Desktop\npp_installer.exe
+
+    - name: Instalar Notepad++
+      win_package:
+        path: C:\Users\ansible\Desktop\npp_installer.exe
+        arguments: /S
+        state: present
+EOF
+
+ansible-playbook ~/instalar_notepadpp_v2.yml
+
+# --- Playbook 2: Instalar NGINX en Linux (ansible1) ---
+cat > ~/instalar_nginx.yml << 'EOF'
+---
+- name: Instalar y arrancar NGINX en Linux
+  hosts: linux
+  become: yes
+  tasks:
+    - name: Actualizar repositorios
+      apt:
+        update_cache: yes
+
+    - name: Instalar NGINX
+      apt:
+        name: nginx
+        state: present
+
+    - name: Iniciar y habilitar NGINX
+      service:
+        name: nginx
+        state: started
+        enabled: yes
+
+    - name: Verificar que NGINX esta activo
+      command: systemctl status nginx
+      register: nginx_status
+
+    - name: Mostrar estado de NGINX
+      debug:
+        msg: "{{ nginx_status.stdout }}"
+EOF
+
+ansible-playbook ~/instalar_nginx.yml
+
+# Verificar desde el controller que NGINX responde
+curl http://<IP_ANSIBLE1>
+
+================================================================

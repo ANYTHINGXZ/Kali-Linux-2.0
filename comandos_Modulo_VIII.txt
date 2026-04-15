@@ -1,0 +1,222 @@
+================================================================
+COMANDOS - PRACTICAS MODULO VIII - DOCKER
+Angel Manuel Ramirez Laurencio | 2025-2185
+Distro: Kali Linux | VirtualBox
+================================================================
+
+----------------------------------------------------------------
+PRACTICA 1: INSTALACION Y CONFIGURACION DE DOCKER (1pt)
+----------------------------------------------------------------
+
+# --- Instalar Docker en Kali Linux ---
+sudo apt update
+sudo apt install -y docker.io
+
+# Iniciar y habilitar el servicio
+sudo systemctl start docker
+sudo systemctl enable docker
+sudo systemctl status docker
+
+# Verificar version
+docker --version
+
+# Agregar el usuario actual al grupo docker (evitar usar sudo en cada comando)
+sudo usermod -aG docker $USER
+newgrp docker
+
+# --- Descargar imagen de NGINX desde DockerHub ---
+docker pull nginx
+
+# Ver imagenes disponibles
+docker images
+
+# --- Crear pagina HTML personalizada ---
+sudo mkdir -p /home/website
+sudo nano /home/website/index.html
+# Contenido a pegar:
+# <!DOCTYPE html>
+# <html>
+# <head><title>Angel Ramirez</title></head>
+# <body>
+# <h1>Angel Manuel Ramirez Laurencio</h1>
+# <p>Matricula: 2025-2185</p>
+# </body>
+# </html>
+
+cat /home/website/index.html
+
+# --- Crear contenedor NGINX con puerto 8888 y volumen persistente ---
+docker run -d \
+  --name nginx-container \
+  -p 8888:80 \
+  -v /home/website:/usr/share/nginx/html \
+  nginx
+
+# Ver contenedores corriendo
+docker ps
+
+# Verificar en el navegador: http://localhost:8888 o http://127.0.0.1:8888
+
+# Ver logs del contenedor
+docker logs nginx-container
+
+
+----------------------------------------------------------------
+PRACTICA 2: INSTALACION DE PORTAINER (1pt)
+----------------------------------------------------------------
+
+# --- Descargar imagen de Portainer CE ---
+docker pull portainer/portainer-ce:latest
+
+# Verificar que se descargo
+docker images | grep portainer
+
+# --- Crear el contenedor de Portainer ---
+docker run -d \
+  --name portainer \
+  -p 9443:9443 \
+  -p 8000:8000 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v portainer_data:/data \
+  portainer/portainer-ce:latest
+
+# Verificar que Portainer este corriendo
+docker ps | grep portainer
+
+# Acceder a Portainer en el navegador:
+# https://127.0.0.1:9443
+# (Aceptar la advertencia de certificado)
+# Crear usuario admin con contrasena
+
+# --- Dentro de Portainer: detener el contenedor nginx-container ---
+# Ir a: Environments -> local -> Containers
+# Buscar nginx-container y hacer clic en Stop
+# (Alternativa por terminal):
+docker stop nginx-container
+
+# Verificar en el navegador que http://localhost:8888 ya no responde
+
+# Volver a iniciar el contenedor
+docker start nginx-container
+
+# Verificar que volvio a funcionar
+docker ps
+# Abrir http://localhost:8888
+
+
+----------------------------------------------------------------
+PRACTICA 3: DESPLIEGUE DE WORDPRESS CON DOCKER COMPOSE (2pts)
+----------------------------------------------------------------
+
+# --- Instalar Docker Compose ---
+sudo apt install docker-compose -y
+
+# Verificar version
+docker-compose --version
+
+# Si la version es muy antigua, instalar la version mas reciente:
+# sudo curl -L "https://github.com/docker/compose/releases/latest/download/docker-compose-$(uname -s)-$(uname -m)" \
+#   -o /usr/local/bin/docker-compose
+# sudo chmod +x /usr/local/bin/docker-compose
+# docker-compose --version
+
+# --- Crear directorio de trabajo ---
+mkdir -p ~/wordpress-docker
+cd ~/wordpress-docker
+
+# --- Crear el archivo docker-compose.yml ---
+cat > ~/wordpress-docker/docker-compose.yml << 'EOF'
+services:
+
+  db:
+    image: mysql:8.0
+    container_name: wordpress_db
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: wordpress
+      MYSQL_USER: wpuser
+      MYSQL_PASSWORD: wppassword
+    volumes:
+      - db_data:/var/lib/mysql
+    networks:
+      - wordpress_network
+
+  wordpress:
+    image: wordpress:latest
+    container_name: wordpress_app
+    restart: always
+    depends_on:
+      - db
+    ports:
+      - "8081:80"
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_USER: wpuser
+      WORDPRESS_DB_PASSWORD: wppassword
+      WORDPRESS_DB_NAME: wordpress
+    volumes:
+      - wordpress_data:/var/www/html
+    networks:
+      - wordpress_network
+
+volumes:
+  db_data:
+  wordpress_data:
+
+networks:
+  wordpress_network:
+    driver: bridge
+EOF
+
+# Ver el archivo creado
+cat ~/wordpress-docker/docker-compose.yml
+
+# --- Limpiar contenedores previos si existen ---
+docker rm -f wordpress_app wordpress_db 2>/dev/null || true
+docker-compose down -v 2>/dev/null || true
+
+# --- Levantar los servicios con Docker Compose ---
+cd ~/wordpress-docker
+docker-compose up -d
+
+# Esperar a que MySQL inicie (tarda ~30 segundos)
+echo "Esperando que los contenedores inicien..."
+sleep 35
+
+# Ver estado de los contenedores
+docker ps
+docker-compose ps
+
+# Ver logs de la base de datos
+docker logs wordpress_db | tail -5
+
+# --- Acceder a WordPress en el navegador ---
+# http://localhost:8081 o http://127.0.0.1:8081
+# Seguir el asistente de instalacion de WordPress:
+#   Idioma: Espanol
+#   Nombre del sitio: cualquiera
+#   Usuario: admin (o el que prefieras)
+#   Contrasena: una segura
+#   Correo: tu correo
+
+# --- Comandos utiles de Docker Compose ---
+# Ver logs en tiempo real:
+docker-compose logs -f
+
+# Detener los servicios:
+docker-compose stop
+
+# Iniciar los servicios:
+docker-compose start
+
+# Reiniciar:
+docker-compose restart
+
+# Detener y eliminar contenedores (mantiene los volumenes):
+docker-compose down
+
+# Detener y eliminar todo incluyendo volumenes (reinicio limpio):
+docker-compose down -v
+
+================================================================

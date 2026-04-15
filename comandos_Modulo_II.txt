@@ -1,0 +1,137 @@
+================================================================
+COMANDOS - PRACTICAS MODULO II
+Angel Manuel Ramirez Laurencio | 2025-2185
+Distro: Kali Linux | VirtualBox
+================================================================
+
+----------------------------------------------------------------
+PRACTICA 1: GESTION DE PAQUETES - BASHTOP
+----------------------------------------------------------------
+
+# --- Actualizar repositorios y listar los activos ---
+sudo apt update
+sudo apt upgrade -y
+
+# Ver repositorios activos
+cat /etc/apt/sources.list
+ls /etc/apt/sources.list.d/
+
+# --- Buscar bashtop en el cache de repositorios ---
+apt-cache search bashtop
+apt-cache show bashtop 2>/dev/null || echo "No encontrado en cache"
+
+# --- Instalar bashtop ---
+# Opcion 1: desde repositorios (si esta disponible)
+sudo apt install bashtop -y
+
+# Opcion 2: si NO esta disponible, agregar repo externo de Kali/Debian
+# sudo apt install bpytop -y    <- alternativa directa
+# O via snap:
+# sudo apt install snapd -y && sudo snap install bashtop
+
+# --- Presentar (ejecutar) la herramienta ---
+bashtop
+
+# --- Desinstalar eliminando archivos de configuracion ---
+sudo apt remove --purge bashtop -y
+sudo apt autoremove -y
+sudo apt autoclean
+
+# Verificar desinstalacion
+which bashtop || echo "bashtop eliminado correctamente"
+apt-cache show bashtop 2>/dev/null | grep Status
+
+
+----------------------------------------------------------------
+PRACTICA 2: TAREAS PROGRAMADAS CON CRON Y AT
+----------------------------------------------------------------
+
+# --- CRON: Actualizar el sistema todos los dias a las 11 PM ---
+# Editar crontab del usuario actual
+crontab -e
+# Agregar esta linea (formato: minuto hora dia mes diasemana comando):
+#   0 23 * * * sudo apt update -y && sudo apt upgrade -y >> /var/log/apt_auto.log 2>&1
+
+# Ver crontab guardado
+crontab -l
+
+# --- CRON: Reiniciar la maquina todos los domingos a las 3 AM ---
+crontab -e
+# Agregar:
+#   0 3 * * 0 sudo /sbin/reboot
+
+# Ver todo el crontab con ambas tareas
+crontab -l
+
+# --- AT: Eliminar contenido de /tmp en 1 minuto ---
+# Instalar at si no esta instalado
+sudo apt install at -y
+sudo systemctl start atd
+sudo systemctl enable atd
+
+# Mostrar contenido de /tmp ANTES de la tarea
+ls /tmp
+
+# Programar la tarea
+echo "rm -rf /tmp/*" | at now + 1 minute
+
+# Ver tareas programadas con at
+atq
+
+# Esperar 1 minuto y mostrar /tmp DESPUES
+sleep 65
+ls /tmp
+# El directorio debe estar vacio
+
+
+----------------------------------------------------------------
+PRACTICA 3: GESTION DE DISCOS
+----------------------------------------------------------------
+
+# PASO PREVIO: En VirtualBox, con la VM apagada:
+# Configuracion -> Almacenamiento -> Controlador SATA
+# -> Agregar disco duro -> Crear nuevo -> 20 GB
+# Luego encender la VM
+
+# --- Verificar que el nuevo disco fue detectado ---
+lsblk
+sudo fdisk -l
+# El nuevo disco aparecera como /dev/sdb (o /dev/sdc, verificar con lsblk)
+
+# --- Reiniciar si es necesario para que reconozca el disco ---
+# sudo reboot
+# (despues del reinicio verificar con lsblk)
+
+# --- Formatear el disco como ext4 ---
+# ATENCION: Reemplazar /dev/sdb con el disco correcto segun lsblk
+sudo mkfs.ext4 /dev/sdb
+
+# --- Crear carpeta en el escritorio y montar el disco ---
+mkdir -p ~/Desktop/disco_nuevo
+sudo mount /dev/sdb ~/Desktop/disco_nuevo
+
+# Verificar montaje
+df -h | grep sdb
+lsblk
+
+# --- Ingresar al directorio y crear el archivo ---
+cd ~/Desktop/disco_nuevo
+sudo touch AdrianAlcantara.txt
+ls -la
+
+# --- Desmontar la unidad ---
+cd ~
+sudo umount ~/Desktop/disco_nuevo
+
+# --- Montar en /mnt ---
+sudo mount /dev/sdb /mnt
+
+# --- Verificar que el archivo sigue ahi ---
+ls /mnt
+cat /mnt/AdrianAlcantara.txt || echo "Archivo existe en /mnt"
+
+# --- (Opcional) Montaje automatico en /etc/fstab ---
+# echo "/dev/sdb   /mnt   ext4   defaults   0   2" | sudo tee -a /etc/fstab
+# sudo mount -a
+
+================================================================

@@ -1,0 +1,258 @@
+================================================================
+COMANDOS - PRACTICAS MODULO V
+Angel Manuel Ramirez Laurencio | 2025-2185
+Distro: Kali Linux | VirtualBox
+================================================================
+
+# NOTA: Verificar interfaz de red con: ip a
+# Reemplazar "eth0" en los archivos de config con tu interfaz real.
+# Para detectarla automaticamente usar:
+#   INTERFAZ=$(ip route | grep default | awk '{print $5}')
+
+# Servidor primario:   10.0.0.215 (tu VM principal)
+# Servidor secundario: 10.0.0.174 (VM clonada)
+
+================================================================
+PRACTICA 1: SINCRONIZACION CON RSYNC (1pt)
+================================================================
+
+# --- En el servidor primario (10.0.0.215) ---
+
+sudo mkdir -p /root/sincronizacion
+cd /root/sincronizacion
+sudo touch archivo{1..100}.txt
+ls | wc -l
+
+# Instalar rsync en ambas VMs
+sudo apt update
+sudo apt install rsync -y
+ssh root@10.0.0.174 "apt update; apt install rsync -y"
+
+# --- Configurar SSH sin contrasena entre servidores ---
+sudo ssh-keygen -t rsa -N "" -f /root/.ssh/id_rsa
+sudo ssh-copy-id root@10.0.0.174
+# Verificar
+ssh root@10.0.0.174 "hostname"
+
+# --- Sincronizar la carpeta al servidor secundario ---
+sudo rsync -avz /root/sincronizacion/ root@10.0.0.174:/root/sincronizacion/
+ssh root@10.0.0.174 "ls /root/sincronizacion/ | wc -l"
+
+# --- Crear script de sincronizacion ---
+sudo cat > /root/sync_script.sh << 'EOF'
+#!/bin/bash
+rsync -avz /root/sincronizacion/ root@10.0.0.174:/root/sincronizacion/
+EOF
+sudo chmod +x /root/sync_script.sh
+sudo /root/sync_script.sh
+
+# --- Crear crontab para sincronizar cada 1 minuto ---
+(sudo crontab -l 2>/dev/null; echo "* * * * * /root/sync_script.sh >> /root/sync.log 2>&1") | sudo crontab -
+sudo crontab -l
+
+# --- Probar que el crontab funciona ---
+sudo touch /root/sincronizacion/archivo_prueba.txt
+echo "Esperando 65 segundos para que el cron ejecute..."
+sleep 65
+ssh root@10.0.0.174 "ls /root/sincronizacion/ | grep archivo_prueba"
+sudo tail -20 /root/sync.log
+
+================================================================
+PRACTICA 2: CLUSTER DE ALTA DISPONIBILIDAD CON HEARTBEAT (2pts)
+================================================================
+
+# Nodo1: 10.0.0.215 (hostname: nodo1)
+# Nodo2: 10.0.0.174 (hostname: nodo2)
+# IP flotante: 10.0.0.100
+
+# --- Actualizar ambos servidores ---
+sudo apt update && sudo apt upgrade -y
+
+# --- En nodo1 (10.0.0.215): configurar hostname y /etc/hosts ---
+sudo hostnamectl set-hostname nodo1
+echo "10.0.0.215 nodo1" | sudo tee -a /etc/hosts
+echo "10.0.0.174 nodo2" | sudo tee -a /etc/hosts
+
+# --- En nodo2 (10.0.0.174): configurar hostname ---
+ssh root@10.0.0.174 "hostnamectl set-hostname nodo2"
+ssh root@10.0.0.174 'echo "10.0.0.215 nodo1" >> /etc/hosts; echo "10.0.0.174 nodo2" >> /etc/hosts'
+
+# --- Verificar conectividad entre nodos ---
+ping -c 4 nodo2
+ssh root@10.0.0.174 "ping -c 4 nodo1"
+
+# --- Instalar heartbeat en ambos nodos ---
+sudo apt install heartbeat -y
+ssh root@10.0.0.174 "apt install heartbeat -y"
+
+# NOTA: Si heartbeat no esta disponible en Kali, instalarlo desde Debian:
+# wget http://ftp.debian.org/debian/pool/main/h/heartbeat/heartbeat_3.0.1-9_amd64.deb
+# sudo apt install -f ./heartbeat_3.0.1-9_amd64.deb
+
+# --- Detectar interfaz de red para la configuracion ---
+INTERFAZ=$(ip route | grep default | awk '{print $5}')
+echo "Interfaz: $INTERFAZ"
+
+# --- Crear ha.cf en nodo1 ---
+sudo mkdir -p /etc/ha.d
+sudo cat > /etc/ha.d/ha.cf << EOF
+bcast $INTERFAZ
+node nodo1
+node nodo2
+deadtime 30
+keepalive 2
+udpport 694
+logfile /var/log/heartbeat.log
+EOF
+
+# --- Crear haresources en nodo1 ---
+sudo cat > /etc/ha.d/haresources << EOF
+nodo1 IPaddr::10.0.0.100/24/$INTERFAZ
+EOF
+
+# --- Crear authkeys en nodo1 ---
+sudo cat > /etc/ha.d/authkeys << 'EOF'
+auth 1
+1 sha1 MiClaveSecreta123
+EOF
+sudo chmod 600 /etc/ha.d/authkeys
+
+# --- Copiar configuracion a nodo2 ---
+sudo scp /etc/ha.d/ha.cf root@10.0.0.174:/etc/ha.d/
+sudo scp /etc/ha.d/haresources root@10.0.0.174:/etc/ha.d/
+sudo scp /etc/ha.d/authkeys root@10.0.0.174:/etc/ha.d/
+
+# --- Iniciar heartbeat en ambos nodos ---
+sudo systemctl start heartbeat
+sudo systemctl enable heartbeat
+ssh root@10.0.0.174 "systemctl start heartbeat; systemctl enable heartbeat"
+
+# Esperar unos segundos para que negocie el master
+sleep 10
+
+# --- Verificar IP flotante (debe estar en nodo1) ---
+ip addr show | grep 10.0.0.100
+ssh root@10.0.0.174 "ip addr show | grep 10.0.0.100"
+ping -c 4 10.0.0.100
+
+# --- PRUEBAS DE FAILOVER ---
+# Terminal 1: ping continuo a la IP flotante
+#   ping 10.0.0.100
+
+# Terminal 2: simular fallo deteniendo heartbeat en nodo1
+sudo systemctl stop heartbeat
+sleep 15
+# Verificar que nodo2 tomo la IP flotante
+ssh root@10.0.0.174 "ip addr show | grep 10.0.0.100"
+
+# Restaurar heartbeat en nodo1
+sudo systemctl start heartbeat
+
+# Ver logs
+sudo tail -30 /var/log/heartbeat.log
+
+================================================================
+PRACTICA 3: CLUSTER HTTP CON KEEPALIVED (1pt)
+================================================================
+
+# Nodo1: 10.0.0.215 (MASTER)
+# Nodo2: 10.0.0.174 (BACKUP)
+# IP flotante: 10.0.0.200
+
+# --- Instalar nginx en ambas VMs ---
+sudo apt update && sudo apt install nginx -y
+ssh root@10.0.0.174 "apt update; apt install nginx -y"
+
+# --- Crear paginas personalizadas ---
+echo "<h1>Servidor Web 1 - 10.0.0.215</h1>" | sudo tee /var/www/html/index.html
+ssh root@10.0.0.174 'echo "<h1>Servidor Web 2 - 10.0.0.174</h1>" > /var/www/html/index.html'
+
+# --- Iniciar nginx en ambos ---
+sudo systemctl enable nginx && sudo systemctl start nginx
+ssh root@10.0.0.174 "systemctl enable nginx; systemctl start nginx"
+
+# Verificar
+curl http://localhost
+ssh root@10.0.0.174 "curl http://localhost"
+
+# --- Instalar keepalived en ambos ---
+sudo apt install keepalived -y
+ssh root@10.0.0.174 "apt install keepalived -y"
+
+# --- Detectar interfaz ---
+INTERFAZ=$(ip route | grep default | awk '{print $5}')
+echo "Interfaz nodo1: $INTERFAZ"
+
+# --- Configurar nodo1 (MASTER) ---
+sudo cat > /etc/keepalived/keepalived.conf << EOF
+global_defs {
+   router_id LVS_1
+}
+vrrp_instance VI_1 {
+    state MASTER
+    interface $INTERFAZ
+    virtual_router_id 51
+    priority 101
+    advert_int 1
+    authentication {
+        auth_type PASS
+        auth_pass 1234
+    }
+    virtual_ipaddress {
+        10.0.0.200/24 dev $INTERFAZ
+    }
+}
+EOF
+
+# --- Configurar nodo2 (BACKUP) via SSH ---
+# NOTA: Reemplazar eth0 con la interfaz correcta de nodo2 si es diferente
+ssh root@10.0.0.174 'cat > /etc/keepalived/keepalived.conf << EOF
+global_defs {
+   router_id LVS_2
+}
+vrrp_instance VI_1 {
+    state BACKUP
+    interface eth0
+    virtual_router_id 51
+    priority 100
+    advert_int 1
+    authentication {
+        auth_type PASS
+        auth_pass 1234
+    }
+    virtual_ipaddress {
+        10.0.0.200/24 dev eth0
+    }
+}
+EOF'
+
+# --- Iniciar keepalived en ambos ---
+sudo systemctl enable keepalived && sudo systemctl start keepalived
+ssh root@10.0.0.174 "systemctl enable keepalived; systemctl start keepalived"
+
+sleep 5
+
+# --- Verificar IP flotante ---
+ip addr show | grep 10.0.0.200
+curl http://10.0.0.200
+curl http://10.0.0.215
+curl http://10.0.0.174
+
+# --- PRUEBAS DE FAILOVER ---
+# Terminal 1: monitoreo continuo
+#   while true; do curl -s http://10.0.0.200; sleep 1; done
+
+# Terminal 2: simular fallo en nodo1
+sudo systemctl stop keepalived
+sleep 5
+# El servicio debe responder desde nodo2
+curl http://10.0.0.200
+
+# Restaurar nodo1
+sudo systemctl start keepalived
+
+# Ver logs de keepalived
+sudo journalctl -u keepalived -n 30
+sudo tail -f /var/log/syslog | grep -i keepalived
+
+================================================================

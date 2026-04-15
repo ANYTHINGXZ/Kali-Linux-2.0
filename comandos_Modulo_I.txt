@@ -1,0 +1,159 @@
+================================================================
+COMANDOS - PRACTICAS MODULO I
+Angel Manuel Ramirez Laurencio | 2025-2185
+Distro: Kali Linux | VirtualBox
+================================================================
+
+# NOTA IMPORTANTE:
+# Verificar el nombre de tu interfaz de red con:  ip a
+# En Kali/VirtualBox suele ser eth0. Reemplazar si es diferente.
+
+----------------------------------------------------------------
+PRACTICA 1: INSTALACION DEL SISTEMA OPERATIVO
+----------------------------------------------------------------
+
+# La instalacion de Kali Linux ya fue completada en VirtualBox.
+# Verificar que la tarjeta de red este en modo Bridge:
+# VirtualBox -> Configuracion de la VM -> Red -> Adaptador 1
+# -> Conectado a: Adaptador puente
+
+# Verificar instalacion del sistema
+uname -a
+lsb_release -a
+ip a
+
+
+----------------------------------------------------------------
+PRACTICA 2: CONFIGURACION DE PARAMETROS DE RED
+----------------------------------------------------------------
+
+# --- Ver interfaces de red disponibles ---
+ip a
+ip link show
+
+# --- METODO 1: NetworkManager (nmcli) ---
+# Ver estado de dispositivos
+nmcli device status
+nmcli con show
+
+# Configurar IP via DHCP
+nmcli con mod "Wired connection 1" ipv4.method auto
+nmcli con up "Wired connection 1"
+ip a
+
+# Configurar IP Estatica
+nmcli con mod "Wired connection 1" ipv4.method manual \
+  ipv4.addresses 10.0.0.215/24 \
+  ipv4.gateway 10.0.0.1 \
+  ipv4.dns "8.8.8.8 8.8.4.4"
+nmcli con up "Wired connection 1"
+ip a
+
+# --- METODO 2: Archivo /etc/network/interfaces ---
+sudo nano /etc/network/interfaces
+# Para DHCP agregar:
+#   auto eth0
+#   iface eth0 inet dhcp
+#
+# Para IP Estatica agregar:
+#   auto eth0
+#   iface eth0 inet static
+#     address 10.0.0.215
+#     netmask 255.255.255.0
+#     gateway 10.0.0.1
+#     dns-nameservers 8.8.8.8 8.8.4.4
+
+sudo systemctl restart networking
+
+# --- METODO 3: Comando ip (temporal, se pierde al reiniciar) ---
+# Asignar IP estatica temporal:
+sudo ip addr add 10.0.0.215/24 dev eth0
+sudo ip route add default via 10.0.0.1
+
+# --- Configurar DNS de Google de forma permanente ---
+sudo nano /etc/resolv.conf
+# Agregar o modificar:
+#   nameserver 8.8.8.8
+#   nameserver 8.8.4.4
+
+# Verificar DNS y conectividad
+cat /etc/resolv.conf
+ping -c 4 google.com
+
+
+----------------------------------------------------------------
+PRACTICA 3: GESTION DE USUARIOS Y GRUPOS
+----------------------------------------------------------------
+
+# --- Crear usuario con nombre y agregarlo a sudoers ---
+sudo useradd -m -s /bin/bash angelramirez
+sudo passwd angelramirez
+# Agregar al grupo sudo (equivale a sudoers en Debian/Kali)
+sudo usermod -aG sudo angelramirez
+
+# Verificar
+id angelramirez
+groups angelramirez
+grep angelramirez /etc/passwd
+
+# --- Crear grupo llamado guest ---
+sudo groupadd guest
+
+# --- Crear usuario y agregarlo al grupo guest ---
+sudo useradd -m -s /bin/bash usuarioguest
+sudo passwd usuarioguest
+sudo usermod -aG guest usuarioguest
+
+# Verificar
+id usuarioguest
+groups usuarioguest
+grep guest /etc/group
+
+# --- Eliminar usuario y grupo ---
+sudo userdel -r usuarioguest
+sudo groupdel guest
+
+# Verificar eliminacion
+grep usuarioguest /etc/passwd
+grep guest /etc/group
+
+
+----------------------------------------------------------------
+PRACTICA 4: GESTION DE PERMISOS DE ARCHIVOS
+----------------------------------------------------------------
+
+# --- Crear carpeta materia y archivo estudiante.txt ---
+mkdir ~/materia
+vi ~/materia/estudiante.txt
+# Dentro de vi:
+#   Presionar "i" para modo insercion
+#   Escribir: Angel Manuel Ramirez Laurencio | 2025-2185
+#   Presionar ESC
+#   Escribir :wq y Enter para guardar
+
+cat ~/materia/estudiante.txt
+
+# --- Permisos: solo el propietario tiene control total (700) ---
+chmod 700 ~/materia/estudiante.txt
+ls -l ~/materia/estudiante.txt
+# Resultado esperado: -rwx------
+
+# --- Permisos: solo el grupo propietario tiene control total (070) ---
+chmod 070 ~/materia/estudiante.txt
+ls -l ~/materia/estudiante.txt
+# Resultado esperado: ----rwx---
+
+# --- Restaurar permisos normales ---
+chmod 644 ~/materia/estudiante.txt
+
+# --- Crear carpeta materia2 y copiar archivo ---
+mkdir ~/materia2
+cp ~/materia/estudiante.txt ~/materia2/
+ls ~/materia2/
+cat ~/materia2/estudiante.txt
+
+# --- Eliminar la carpeta materia con el archivo ---
+rm -rf ~/materia
+ls ~/ | grep materia
+
+================================================================
